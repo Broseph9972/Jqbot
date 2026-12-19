@@ -1,0 +1,16 @@
+{
+  "terminal.integrated.profiles.windows": {
+    "PowerShell (Node.js)": {
+      "source": "PowerShell",
+      "env": {
+        "PATH": "C:\\Program Files\\nodejs;${env:PATH}"
+      },
+      "args": [
+        "-NoExit",
+        "-Command",
+        "Set-Alias npm npm.cmd; Set-Alias npx npx.cmd"
+      ]
+    }
+  },
+  "terminal.integrated.defaultProfile.windows": "PowerShell (Node.js)"
+}
