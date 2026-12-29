@@ -54,7 +54,6 @@ export function createBot(http: boolean) {
                 channel: command.channel_id,
                 user: command.user_id,
                 text: `${detail}\nExamples: \`/slacktime 2026-12-29 13:00 GMT+05:30\` or \`/slacktime 2026-12-29 1:00 PM America/New_York\`.`,
-                mrkdwn: true,
             });
             return;
         }
