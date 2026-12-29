@@ -2,6 +2,7 @@ import { App, HTTPReceiver } from "@slack/bolt";
 import { mentionReply, nameReply } from "./mentions.js";
 import { welcome } from "./welcome.js";
 import { bandAlert } from "./bands.js";
+import { slackTime } from "./slacktime.js";
 
 export function createBot(http: boolean) {
     const { CHANNEL_ID: channel, EXTRA_CHANNEL_ID: extraChannel, SLACK_BOT_TOKEN: token, SLACK_APP_TOKEN: appToken,
@@ -40,6 +41,27 @@ export function createBot(http: boolean) {
         if (!channels.has(event.channel)) return;
         const reply = mentionReply(event, context.botUserId);
         if (reply) await say(reply);
+    });
+
+    app.command("/slacktime", async ({ ack, command, client }) => {
+        let result: ReturnType<typeof slackTime>;
+        try {
+            result = slackTime(command.text);
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : "Invalid date, time, or timezone.";
+            await ack({
+                response_type: "ephemeral",
+                text: `${detail}\nExamples: \`/slacktime 2026-12-29 13:00 GMT+05:30\` or \`/slacktime 2026-12-29 1:00 PM America/New_York\`.`,
+            });
+            return;
+        }
+
+        await ack();
+        await client.chat.postMessage({
+            channel: command.channel_id,
+            text: result.text,
+            mrkdwn: true,
+        });
     });
     return { app, receiver };
 }

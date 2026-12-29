@@ -10,6 +10,7 @@ Jqbot is a Hack Club Advent Day 4 welcome bot built with TypeScript, Node.js, Sl
 - Say "jqbot" anywhere in a message to hear its robot joke.
 - Mention a band from src/bands.ts to ping the configured listener once in the thread. Matching ignores capitalization and uses whole names.
 - Optionally mention the bot with `ping`, `hello` or `help`.
+- Use `/slacktime 2026-12-29 13:00 GMT+05:30` to post a Slack timestamp that each viewer sees in their own timezone. 12-hour input and IANA zones such as `America/New_York` are also supported.
 
 ## Slack setup
 
@@ -23,6 +24,22 @@ Invite the bot to each channel. Enable both rows for a mix of private and public
 Set BAND_ALERT_USER_ID to the recipient's Slack member ID in .env and on your host. Leaving it unset disables music alerts.
 
 For optional mention commands add the app_mention event and app_mentions:read scope.
+
+## Slack time command
+
+In your Slack app, add a slash command named `/slacktime`.
+
+- **Socket Mode:** keep Socket Mode enabled; no Request URL is needed. The command is delivered over the existing Socket Mode connection using `SLACK_APP_TOKEN`.
+- **HTTP mode / Vercel:** use `https://YOUR-DOMAIN/slack/events` as the command's Request URL. The existing Vercel rewrite forwards this path to `/api/events`. HTTP mode uses `SLACK_SIGNING_SECRET`.
+
+No additional bot scope is required beyond `chat:write` in the channel where the command will post. Reinstall the app after changing scopes. Examples:
+
+```text
+/slacktime 2026-12-29 13:00 GMT+05:30
+/slacktime 2026-12-29 1:00 PM America/New_York
+```
+
+The command accepts `YYYY-MM-DD`, a 24-hour time (`13:00`) or 12-hour time (`1:00 PM`), and a `GMT`/`UTC` fixed offset or IANA timezone. Invalid input receives a private usage hint. Successful input is posted in the command's channel with Slack's dynamic date syntax.
 
 ## Run locally
 
