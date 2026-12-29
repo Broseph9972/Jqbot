@@ -2,7 +2,7 @@ import { App, HTTPReceiver } from "@slack/bolt";
 import { mentionReply, nameReply } from "./mentions.js";
 import { welcome } from "./welcome.js";
 import { bandAlert } from "./bands.js";
-import { slackTime } from "./slacktime.js";
+import { runSlackTime, slackTimeMentionInput } from "./slacktime.js";
 
 export function createBot(http: boolean) {
     const { CHANNEL_ID: channel, EXTRA_CHANNEL_ID: extraChannel, SLACK_BOT_TOKEN: token, SLACK_APP_TOKEN: appToken,
@@ -37,7 +37,19 @@ export function createBot(http: boolean) {
         if (alert) await say(alert);
     });
 
-    app.event("app_mention", async ({ event, say, context }) => {
+    app.event("app_mention", async ({ event, say, client, context }) => {
+        const timeInput = slackTimeMentionInput(event.text, context.botUserId);
+        if (timeInput !== undefined) {
+            if (!event.user || event.user === context.botUserId) return;
+            await runSlackTime({
+                client,
+                text: timeInput,
+                userId: event.user,
+                channelId: event.channel,
+                threadTs: event.thread_ts ?? event.ts,
+            });
+            return;
+        }
         if (!channels.has(event.channel)) return;
         const reply = mentionReply(event, context.botUserId);
         if (reply) await say(reply);
@@ -45,30 +57,11 @@ export function createBot(http: boolean) {
 
     app.command("/slacktime", async ({ ack, command, client }) => {
         await ack();
-        let userTimeZone: string | undefined;
-        try {
-            const info = await client.users.info({ user: command.user_id });
-            userTimeZone = info.user?.tz;
-        } catch {
-            userTimeZone = undefined;
-        }
-        let result: ReturnType<typeof slackTime>;
-        try {
-            result = slackTime(command.text, userTimeZone);
-        } catch (error) {
-            const detail = error instanceof Error ? error.message : "Invalid date, time, or timezone.";
-            await client.chat.postEphemeral({
-                channel: command.channel_id,
-                user: command.user_id,
-                text: `${detail}\nExamples: \`/slacktime 3:30 PM EST\`, \`/slacktime tomorrow 2:00 PM - 4:30 PM GMT+5:30\`, or \`/slacktime 15:00 America/New_York\`.`,
-            });
-            return;
-        }
-
-        await client.chat.postMessage({
-            channel: command.channel_id,
-            text: result.text,
-            mrkdwn: true,
+        await runSlackTime({
+            client,
+            text: command.text,
+            userId: command.user_id,
+            channelId: command.channel_id,
         });
     });
     return { app, receiver };

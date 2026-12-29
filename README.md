@@ -10,7 +10,7 @@ Jqbot is a Hack Club Advent Day 4 welcome bot built with TypeScript, Node.js, Sl
 - Say "jqbot" anywhere in a message to hear its robot joke.
 - Mention a band from src/bands.ts to ping the configured listener once in the thread. Matching ignores capitalization and uses whole names.
 - Optionally mention the bot with `ping`, `hello` or `help`.
-- Use `/slacktime` to post times or time ranges (like `/slacktime tomorrow 3:30 PM` or `/slacktime 2:00 PM - 4:30 PM GMT+5:30`) that each viewer sees in their own timezone. See [Slack time command](#slack-time-command) for syntax.
+- Use `/slacktime` to post times or time ranges (like `/slacktime tomorrow 3:30 PM` or `/slacktime 2:00 PM - 4:30 PM GMT+5:30`) that each viewer sees in their own timezone. Inside a thread, mention the bot with `@Jqbot slacktime ...` instead (Slack blocks custom slash commands in threads). See [Slack time command](#slack-time-command) for syntax.
 
 ## Slack setup
 
@@ -23,7 +23,7 @@ Invite the bot to each channel. Enable both rows for a mix of private and public
 
 Set BAND_ALERT_USER_ID to the recipient's Slack member ID in .env and on your host. Leaving it unset disables music alerts.
 
-For optional mention commands add the app_mention event and app_mentions:read scope. For `/slacktime` timezone auto-detection (omitting the timezone) add the `users:read` bot scope.
+For optional mention commands (including `@Jqbot slacktime ...` in threads) add the `app_mention` bot event and `app_mentions:read` bot scope, and subscribe to `message.channels` / `message.groups` (or `message.im` for DMs) so thread events reach the app. For `/slacktime` timezone auto-detection (omitting the timezone) add the `users:read` bot scope.
 
 ## Slack time command
 
@@ -41,7 +41,8 @@ In your Slack app, add a slash command named `/slacktime`.
 ### Syntax
 
 ```text
-/slacktime [date] <time | start - end> [timezone]
+/slacktime [date] <time | start - end> [timezone]          # in a channel (or DM) message box
+@Jqbot slacktime [date] <time | start - end> [timezone]    # inside a thread (type in the thread's reply box)
 ```
 
 Every part except the time(s) is optional:
@@ -73,7 +74,8 @@ Every part except the time(s) is optional:
 
 ### How display and errors work
 
-- Successful results are posted to the channel using Slack's `<!date>` syntax, with `This is in your local timezone.` on the line below the time(s). Each person reading the message in Slack sees the time(s) converted to their local timezone and date (Slack uses the **device's OS timezone**, not the Slack Preferences timezone).
+- Successful results are posted using Slack's `<!date>` syntax, with `This is in your local timezone.` on the line below the time(s). Each person reading the message in Slack sees the time(s) converted to their local timezone and date (Slack uses the **device's OS timezone**, not the Slack Preferences timezone).
+- **Threads:** Slack does **not** allow custom slash commands inside threads — typing `/slacktime` in a thread's reply box gets Slack's own `"/slacktime is not supported in threads"` notice and never reaches the bot. Instead, mention the bot in the thread: `@Jqbot slacktime 3:30 PM EST` (or `@Jqbot /slacktime 3:30 PM EST`). The bot posts the public `<!date>` result as a reply in that same thread, and private error messages also stay in that thread. Mentioning `@Jqbot slacktime ...` at a channel's top level replies in a thread on your message. Requires the `app_mention` bot event and `app_mentions:read` scope, and the bot must be a member of the channel.
 - Text outside Slack's renderer (such as push-notification previews) shows the original timezone as fallback text.
 - Invalid input (bad format, nonexistent calendar date, nonexistent DST spring-forward time, end before start, or missing timezone without `users:read`) sends a **private ephemeral message** with an explanation and examples — only visible to the person who ran the command.
 

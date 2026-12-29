@@ -1,3 +1,5 @@
+import type { AllMiddlewareArgs } from "@slack/bolt";
+
 const clockPattern = /^(\d{1,2}):([0-5]\d)(?:\s*([AP]M))?$/i;
 const fixedZonePattern = /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d{2}))?)?$/i;
 const fullDatePattern = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
@@ -266,4 +268,52 @@ export function slackTime(input: string, defaultTimeZone?: string, now: Date = n
         if (error instanceof RangeError) throw new Error("That timezone is not recognized.");
         throw error;
     }
+}
+
+// Slack does not deliver custom slash commands from inside threads. Mentioning the bot with
+// `@Jqbot slacktime ...` (or `@Jqbot /slacktime ...`) is the thread-safe alternative.
+export function slackTimeMentionInput(text: string, botUserId: string | undefined): string | undefined {
+    if (!botUserId) return undefined;
+    const withoutBotMention = text.split(`<@${botUserId}>`).join(" ").trim();
+    const match = /^\/?slacktime(?:\s+([\s\S]*))?$/i.exec(withoutBotMention);
+    return match ? (match[1] ?? "").trim() : undefined;
+}
+
+export async function runSlackTime({ client, text, userId, channelId, threadTs }: {
+    client: AllMiddlewareArgs["client"];
+    text: string;
+    userId: string;
+    channelId: string;
+    threadTs?: string | undefined;
+}) {
+    const thread = threadTs ? { thread_ts: threadTs } : {};
+
+    let userTimeZone: string | undefined;
+    try {
+        const info = await client.users.info({ user: userId });
+        userTimeZone = info.user?.tz;
+    } catch {
+        userTimeZone = undefined;
+    }
+
+    let result: ReturnType<typeof slackTime>;
+    try {
+        result = slackTime(text, userTimeZone);
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : "Invalid date, time, or timezone.";
+        await client.chat.postEphemeral({
+            channel: channelId,
+            user: userId,
+            ...thread,
+            text: `${detail}\nExamples: \`3:30 PM EST\`, \`tomorrow 2:00 PM - 4:30 PM GMT+5:30\`, \`15:00 America/New_York\` — prefix with \`/slacktime\` in a channel or \`@Jqbot slacktime\` in a thread.`,
+        });
+        return;
+    }
+
+    await client.chat.postMessage({
+        channel: channelId,
+        ...thread,
+        text: result.text,
+        mrkdwn: true,
+    });
 }
