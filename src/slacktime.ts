@@ -227,7 +227,7 @@ export function slackTime(input: string, defaultTimeZone?: string, now: Date = n
         if (timeParts.length === 1) {
             return {
                 timestamp: startEpoch,
-                text: `${formatDateTag(startEpoch, date, startClock, zone)} ${LOCAL_NOTE}`,
+                text: `${formatDateTag(startEpoch, date, startClock, zone)}\n${LOCAL_NOTE}`,
             };
         }
 
@@ -260,7 +260,7 @@ export function slackTime(input: string, defaultTimeZone?: string, now: Date = n
         const endTag = formatDateTag(endEpoch, date, { hour: endHour24, minute: endClock.minute }, zone);
         return {
             timestamp: startEpoch,
-            text: `${startTag} - ${endTag} ${LOCAL_NOTE}`,
+            text: `${startTag} - ${endTag}\n${LOCAL_NOTE}`,
         };
     } catch (error) {
         if (error instanceof RangeError) throw new Error("That timezone is not recognized.");

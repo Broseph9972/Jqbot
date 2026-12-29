@@ -73,7 +73,7 @@ Every part except the time(s) is optional:
 
 ### How display and errors work
 
-- Successful results are posted to the channel using Slack's `<!date>` syntax and end with `This is in your local timezone.` Each person reading the message in Slack sees the time(s) converted to their local timezone and date (Slack uses the **device's OS timezone**, not the Slack Preferences timezone).
+- Successful results are posted to the channel using Slack's `<!date>` syntax, with `This is in your local timezone.` on the line below the time(s). Each person reading the message in Slack sees the time(s) converted to their local timezone and date (Slack uses the **device's OS timezone**, not the Slack Preferences timezone).
 - Text outside Slack's renderer (such as push-notification previews) shows the original timezone as fallback text.
 - Invalid input (bad format, nonexistent calendar date, nonexistent DST spring-forward time, end before start, or missing timezone without `users:read`) sends a **private ephemeral message** with an explanation and examples — only visible to the person who ran the command.
 

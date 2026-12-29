@@ -9,7 +9,7 @@ const epoch = (y, m, d, h, min) => Date.UTC(y, m - 1, d, h, min) / 1000;
 test("converts a GMT fixed offset to Unix seconds and Slack date syntax with local timezone note", () => {
     assert.deepEqual(slackTime("2026-12-29 13:00 GMT+05:30", undefined, NOW), {
         timestamp: 1798529400,
-        text: "<!date^1798529400^{date_short_pretty} at {time}|December 29, 2026 at 1:00 PM GMT+05:30> This is in your local timezone.",
+        text: "<!date^1798529400^{date_short_pretty} at {time}|December 29, 2026 at 1:00 PM GMT+05:30>\nThis is in your local timezone.",
     });
 });
 
@@ -21,7 +21,7 @@ test("supports UTC, separated 12-hour input, and IANA timezones", () => {
 test("supports EST and GMT+5:30 shorthand and compact am/pm input", () => {
     const fromEst = slackTime("2026-12-29 3:30 AM EST", undefined, NOW);
     assert.equal(fromEst.timestamp, 1798533000);
-    assert.equal(fromEst.text, "<!date^1798533000^{date_short_pretty} at {time}|December 29, 2026 at 3:30 AM EST> This is in your local timezone.");
+    assert.equal(fromEst.text, "<!date^1798533000^{date_short_pretty} at {time}|December 29, 2026 at 3:30 AM EST>\nThis is in your local timezone.");
     assert.equal(slackTime("2026-12-29 2:00pm GMT+5:30", undefined, NOW).timestamp, fromEst.timestamp);
 });
 
@@ -72,7 +72,7 @@ test("formats time ranges with both endpoints localized and the note", () => {
     assert.equal(range.timestamp, 1798533000);
     assert.equal(range.text,
         "<!date^1798533000^{date_short_pretty} at {time}|December 29, 2026 at 2:00 PM GMT+5:30> - " +
-        "<!date^1798542000^{date_short_pretty} at {time}|December 29, 2026 at 4:30 PM GMT+5:30> This is in your local timezone.");
+        "<!date^1798542000^{date_short_pretty} at {time}|December 29, 2026 at 4:30 PM GMT+5:30>\nThis is in your local timezone.");
 
     const estRange = slackTime("3:30 AM - 6:00 AM EST", undefined, NOW);
     assert.ok(estRange.text.includes("<!date^1798533000^"));
