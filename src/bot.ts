@@ -45,15 +45,22 @@ export function createBot(http: boolean) {
 
     app.command("/slacktime", async ({ ack, command, client }) => {
         await ack();
+        let userTimeZone: string | undefined;
+        try {
+            const info = await client.users.info({ user: command.user_id });
+            userTimeZone = info.user?.tz;
+        } catch {
+            userTimeZone = undefined;
+        }
         let result: ReturnType<typeof slackTime>;
         try {
-            result = slackTime(command.text);
+            result = slackTime(command.text, userTimeZone);
         } catch (error) {
             const detail = error instanceof Error ? error.message : "Invalid date, time, or timezone.";
             await client.chat.postEphemeral({
                 channel: command.channel_id,
                 user: command.user_id,
-                text: `${detail}\nExamples: \`/slacktime 2026-12-29 1:00 PM America/New_York\`, \`/slacktime 2026-12-29 2:00 PM - 4:30 PM GMT+5:30\`, or \`/slacktime 2026-12-29 3:30 AM EST\`.`,
+                text: `${detail}\nExamples: \`/slacktime 3:30 PM EST\`, \`/slacktime tomorrow 2:00 PM - 4:30 PM GMT+5:30\`, or \`/slacktime 15:00 America/New_York\`.`,
             });
             return;
         }

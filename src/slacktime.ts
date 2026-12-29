@@ -1,6 +1,8 @@
-const datePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
 const clockPattern = /^(\d{1,2}):([0-5]\d)(?:\s*([AP]M))?$/i;
 const fixedZonePattern = /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d{2}))?)?$/i;
+const fullDatePattern = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
+const partialDatePattern = /^(\d{1,2})[-/](\d{1,2})$/;
+const dateTokenPattern = /^(?:today|tomorrow|yesterday|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2})$/i;
 const LOCAL_NOTE = "This is in your local timezone.";
 
 // Fixed-offset abbreviations (US zones). Ambiguous ones like IST are intentionally excluded.
@@ -21,6 +23,12 @@ type WallTime = {
     day: number;
     hour: number;
     minute: number;
+};
+
+type DateOnly = {
+    year: number;
+    month: number;
+    day: number;
 };
 
 type Clock = {
@@ -74,6 +82,12 @@ function parseFixedOffset(zone: string): number | undefined {
     return match[1] === "+" ? offset : -offset;
 }
 
+function looksLikeZone(token: string): boolean {
+    if (/^(?:GMT|UTC)(?:[+-]|$)/i.test(token)) return true;
+    if (namedOffsetsMinutes[token.toUpperCase()] !== undefined) return true;
+    return /^[A-Za-z_][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)+$/.test(token);
+}
+
 function toEpoch(value: WallTime, zone: string): number {
     const fixedOffset = parseFixedOffset(zone);
     if (fixedOffset !== undefined) return wallTimeEpoch(value) - fixedOffset * 60_000;
@@ -94,14 +108,22 @@ function toEpoch(value: WallTime, zone: string): number {
     return candidates[0]!;
 }
 
-function parseDate(dateStr: string): { year: number; month: number; day: number } {
-    const dateMatch = datePattern.exec(dateStr);
-    if (!dateMatch) {
-        throw new Error("Use a date like `2026-12-29`.");
+function todayInZone(zone: string, nowMs: number): DateOnly {
+    const fixedOffset = parseFixedOffset(zone);
+    if (fixedOffset !== undefined) {
+        const shifted = new Date(nowMs + fixedOffset * 60_000);
+        return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() };
     }
-    const year = Number(dateMatch[1]);
-    const month = Number(dateMatch[2]);
-    const day = Number(dateMatch[3]);
+    const local = dateParts(nowMs, zone);
+    return { year: local.year, month: local.month, day: local.day };
+}
+
+function addDays(date: DateOnly, days: number): DateOnly {
+    const shifted = new Date(wallTimeEpoch({ ...date, hour: 0, minute: 0 }) + days * 86_400_000);
+    return { year: shifted.getUTCFullYear(), month: shifted.getUTCMonth() + 1, day: shifted.getUTCDate() };
+}
+
+function validateDate(year: number, month: number, day: number): DateOnly {
     if (year < 1 || month < 1 || month > 12 || day < 1) {
         throw new Error("The date or time is out of range.");
     }
@@ -112,9 +134,29 @@ function parseDate(dateStr: string): { year: number; month: number; day: number 
     return { year, month, day };
 }
 
+function resolveDate(token: string | undefined, today: DateOnly): DateOnly {
+    if (!token) return today;
+    const lower = token.toLowerCase();
+    if (lower === "today") return today;
+    if (lower === "tomorrow") return addDays(today, 1);
+    if (lower === "yesterday") return addDays(today, -1);
+
+    const full = fullDatePattern.exec(token);
+    if (full) return validateDate(Number(full[1]), Number(full[2]), Number(full[3]));
+
+    const partial = partialDatePattern.exec(token);
+    if (partial) {
+        const month = Number(partial[1]);
+        const day = Number(partial[2]);
+        const year = (month * 100 + day) < (today.month * 100 + today.day) ? today.year + 1 : today.year;
+        return validateDate(year, month, day);
+    }
+    throw new Error("Use a date like `2026-12-29`, `12-29`, `today`, or `tomorrow`.");
+}
+
 function parseClock(raw: string): Clock {
     const match = clockPattern.exec(raw.trim());
-    if (!match) throw new Error("Use a time like `13:00` or `1:00 PM`.");
+    if (!match) throw new Error("Use a valid time and timezone, like 13:00 UTC or 1:00 PM America/New_York.");
     const hour = Number(match[1]);
     const minute = Number(match[2]);
     const meridiem = match[3]?.toUpperCase();
@@ -130,8 +172,7 @@ function clockTo24(hour: number, meridiem?: string): number {
     return meridiem ? hour % 12 + (meridiem === "PM" ? 12 : 0) : hour;
 }
 
-function formatDateTag(epochSeconds: number, date: { year: number; month: number; day: number },
-    clock: Clock, zone: string): string {
+function formatDateTag(epochSeconds: number, date: DateOnly, clock: Clock, zone: string): string {
     const monthName = new Intl.DateTimeFormat("en-US", {
         month: "long",
         timeZone: "UTC",
@@ -142,22 +183,36 @@ function formatDateTag(epochSeconds: number, date: { year: number; month: number
     return `<!date^${epochSeconds}^{date_short_pretty} at {time}|${fallback}>`;
 }
 
-export function slackTime(input: string): { timestamp: number; text: string } {
-    const tokens = input.trim().split(/\s+/);
-    if (tokens.length < 3) {
-        throw new Error("Use `/slacktime YYYY-MM-DD HH:MM TIMEZONE` or `/slacktime YYYY-MM-DD START - END TIMEZONE`.");
+export function slackTime(input: string, defaultTimeZone?: string, now: Date = new Date()): { timestamp: number; text: string } {
+    const tokens = input.trim().split(/\s+/).filter(Boolean);
+    const last = tokens[tokens.length - 1];
+    let zone = defaultTimeZone;
+    if (last && looksLikeZone(last)) {
+        zone = tokens.pop()!;
     }
-
-    const zone = tokens[tokens.length - 1]!;
-    const rest = tokens.slice(0, -1).join(" ");
-    const dateSplit = /^(\S+)\s+(.+)$/.exec(rest);
-    if (!dateSplit) {
-        throw new Error("Use `/slacktime YYYY-MM-DD HH:MM TIMEZONE`.");
+    if (!zone) {
+        throw new Error("Include a timezone like EST or GMT+5:30 (or enable the users:read scope so the bot can use your Slack timezone).");
     }
 
     try {
-        const date = parseDate(dateSplit[1]!);
-        const timeParts = dateSplit[2]!.split(/\s*(?:[-–—])\s*|\s+to\s+/i);
+        const dateIndices = tokens.flatMap((token, index) => dateTokenPattern.test(token) ? [index] : []);
+        if (dateIndices.length > 1) {
+            throw new Error("Use only one date (like today, tomorrow, or 2026-12-29).");
+        }
+        let dateToken: string | undefined;
+        if (dateIndices.length === 1) {
+            dateToken = tokens.splice(dateIndices[0]!, 1)[0];
+        }
+
+        const timePart = tokens.join(" ").trim();
+        if (!timePart) {
+            throw new Error("Include a time, like `/slacktime 3:30 PM` or `/slacktime tomorrow 2:00 PM - 4:30 PM EST`.");
+        }
+
+        const today = todayInZone(zone, now.getTime());
+        const date = resolveDate(dateToken, today);
+
+        const timeParts = timePart.split(/\s*(?:[-–—])\s*|\s+to\s+/i);
         if (timeParts.length > 2) {
             throw new Error("Use a single time or a start and end time range.");
         }
@@ -180,7 +235,6 @@ export function slackTime(input: string): { timestamp: number; text: string } {
         let endHour24 = clockTo24(endClock.hour, endClock.meridiem);
         let endEpoch: number;
         if (!endClock.meridiem && startClock.meridiem) {
-            // e.g. "2:00 PM - 4:30" -> try PM first, or the opposite meridiem if needed
             const otherMeridiem = startClock.meridiem === "AM" ? "PM" : "AM";
             const candidates = [startClock.meridiem, otherMeridiem]
                 .map(meridiem => {

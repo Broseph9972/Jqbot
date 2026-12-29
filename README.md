@@ -10,7 +10,7 @@ Jqbot is a Hack Club Advent Day 4 welcome bot built with TypeScript, Node.js, Sl
 - Say "jqbot" anywhere in a message to hear its robot joke.
 - Mention a band from src/bands.ts to ping the configured listener once in the thread. Matching ignores capitalization and uses whole names.
 - Optionally mention the bot with `ping`, `hello` or `help`.
-- Use `/slacktime 2026-12-29 13:00 GMT+05:30` to post a Slack timestamp that each viewer sees in their own timezone. 12-hour input and IANA zones such as `America/New_York` are also supported.
+- Use `/slacktime` to post times or time ranges (like `/slacktime tomorrow 3:30 PM` or `/slacktime 2:00 PM - 4:30 PM GMT+5:30`) that each viewer sees in their own timezone. See [Slack time command](#slack-time-command) for syntax.
 
 ## Slack setup
 
@@ -23,7 +23,7 @@ Invite the bot to each channel. Enable both rows for a mix of private and public
 
 Set BAND_ALERT_USER_ID to the recipient's Slack member ID in .env and on your host. Leaving it unset disables music alerts.
 
-For optional mention commands add the app_mention event and app_mentions:read scope.
+For optional mention commands add the app_mention event and app_mentions:read scope. For `/slacktime` timezone auto-detection (omitting the timezone) add the `users:read` bot scope.
 
 ## Slack time command
 
@@ -32,14 +32,50 @@ In your Slack app, add a slash command named `/slacktime`.
 - **Socket Mode:** keep Socket Mode enabled; no Request URL is needed. The command is delivered over the existing Socket Mode connection using `SLACK_APP_TOKEN`.
 - **HTTP mode / Vercel:** use `https://YOUR-DOMAIN/slack/events` as the command's Request URL. The existing Vercel rewrite forwards this path to `/api/events`. HTTP mode uses `SLACK_SIGNING_SECRET`.
 
-No additional bot scope is required beyond `chat:write` in the channel where the command will post. Reinstall the app after changing scopes. Examples:
+### Required scopes and channel membership
+
+- **`chat:write`** (and the `commands` scope) is required to post results. Results are posted publicly in the channel where the command is run, so **invite the bot to that channel first** (`/invite @jqbot`); otherwise Slack returns `not_in_channel`.
+- **`users:read`** is optional but recommended: it lets the bot look up your Slack profile timezone (`users.info`) when you leave out a timezone (for example `/slacktime 3:30 PM`). Without `users:read`, inputs that omit a timezone receive a private message asking you to include one.
+- Reinstall the app in your Slack workspace after adding or changing scopes.
+
+### Syntax
 
 ```text
-/slacktime 2026-12-29 13:00 GMT+05:30
-/slacktime 2026-12-29 1:00 PM America/New_York
+/slacktime [date] <time | start - end> [timezone]
 ```
 
-The command accepts `YYYY-MM-DD`, a 24-hour time (`13:00`) or 12-hour time (`1:00 PM`), and a `GMT`/`UTC` fixed offset or IANA timezone. Invalid input receives a private usage hint. Successful input is posted in the command's channel with Slack's dynamic date syntax.
+Every part except the time(s) is optional:
+
+- **Time formats:** `3:30 PM`, `3:30pm`, `15:30`, or `3:30`. A time without AM/PM is read on the 24-hour clock (`3:30` means `3:30 AM`; use `3:30 PM` or `15:30` for the afternoon).
+- **Time ranges:** separate start and end with `-` (or `–`) or `to`. End must be after start on the same day. If the start has AM/PM and the end omits it (`2:00 PM - 4:30`), the end's AM/PM is inferred. Use `tomorrow`'s date or two separate commands for overnight spans.
+- **Date (optional):** defaults to **today** in the chosen timezone.
+  - Keywords (case-insensitive, before or after the time): `today`, `tomorrow`, `yesterday`.
+  - With year: `YYYY-MM-DD` or `YYYY/MM/DD` (`2026-12-29`).
+  - Without year: `MM-DD` or `MM/DD` (`12-29`, `12/29`). Uses this year in the chosen timezone, or next year if that month/day has already passed.
+- **Timezone (optional, goes at the end):** defaults to the invoking user's Slack profile timezone (requires `users:read`; never silently guessed otherwise).
+  - **IANA names** (automatically handle daylight saving time): `America/New_York`, `Europe/London`, `Asia/Kolkata`.
+  - **`GMT`/`UTC` offsets:** `UTC`, `GMT`, `GMT+05:30`, `GMT+5:30`, `GMT-5`.
+  - **US abbreviations (fixed offsets, do not adjust for daylight saving time):** `EST` (−5), `EDT` (−4), `CST` (−6), `CDT` (−5), `MST` (−7), `MDT` (−6), `PST` (−8), `PDT` (−7). In summer use `EDT`/`CDT`/`MDT`/`PDT` (or an IANA name like `America/New_York`) for daylight time.
+  - `IST` is intentionally not accepted because it can mean India, Ireland, or Israel. Use `GMT+5:30` or `Asia/Kolkata` instead.
+
+### Examples
+
+```text
+/slacktime 3:30 PM                                # Today at 3:30 PM in your profile timezone
+/slacktime 3:30 AM                                # Today at 3:30 AM in your profile timezone
+/slacktime tomorrow 3:30 PM                       # Tomorrow at 3:30 PM in your profile timezone
+/slacktime tomorrow 2:00 PM - 4:30 PM EST         # Tomorrow 2:00–4:30 PM EST (shown locally for everyone)
+/slacktime 2:00 PM - 4:30 PM GMT+5:30             # Today's range in GMT+5:30
+/slacktime 12-30 3:30 PM EST                      # Dec 30 at 3:30 PM EST (year omitted)
+/slacktime 2026-12-29 13:00 Asia/Tokyo             # Explicit full date and IANA zone
+/slacktime 15:00 12/30 Europe/London              # Date after time also works
+```
+
+### How display and errors work
+
+- Successful results are posted to the channel using Slack's `<!date>` syntax and end with `This is in your local timezone.` Each person reading the message in Slack sees the time(s) converted to their local timezone and date (Slack uses the **device's OS timezone**, not the Slack Preferences timezone).
+- Text outside Slack's renderer (such as push-notification previews) shows the original timezone as fallback text.
+- Invalid input (bad format, nonexistent calendar date, nonexistent DST spring-forward time, end before start, or missing timezone without `users:read`) sends a **private ephemeral message** with an explanation and examples — only visible to the person who ran the command.
 
 ## Run locally
 
