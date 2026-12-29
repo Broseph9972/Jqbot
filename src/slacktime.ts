@@ -1,6 +1,19 @@
 const datePattern = /^(\d{4})-(\d{2})-(\d{2})$/;
-const timePattern = /^(\d{1,2}):([0-5]\d)$/;
-const fixedZonePattern = /^(?:GMT|UTC)(?:([+-])(\d{2}):(\d{2}))?$/i;
+const clockPattern = /^(\d{1,2}):([0-5]\d)(?:\s*([AP]M))?$/i;
+const fixedZonePattern = /^(?:GMT|UTC)(?:([+-])(\d{1,2})(?::(\d{2}))?)?$/i;
+const LOCAL_NOTE = "This is in your local timezone.";
+
+// Fixed-offset abbreviations (US zones). Ambiguous ones like IST are intentionally excluded.
+const namedOffsetsMinutes: Record<string, number> = {
+    EST: -300,
+    EDT: -240,
+    CST: -360,
+    CDT: -300,
+    MST: -420,
+    MDT: -360,
+    PST: -480,
+    PDT: -420,
+};
 
 type WallTime = {
     year: number;
@@ -8,6 +21,12 @@ type WallTime = {
     day: number;
     hour: number;
     minute: number;
+};
+
+type Clock = {
+    hour: number;
+    minute: number;
+    meridiem?: string;
 };
 
 function wallTimeEpoch(value: WallTime): number {
@@ -43,11 +62,13 @@ function sameWallTime(left: WallTime, right: WallTime): boolean {
 }
 
 function parseFixedOffset(zone: string): number | undefined {
+    const named = namedOffsetsMinutes[zone.toUpperCase()];
+    if (named !== undefined) return named;
     const match = fixedZonePattern.exec(zone);
     if (!match) return undefined;
     if (!match[1]) return 0;
     const hours = Number(match[2]);
-    const minutes = Number(match[3]);
+    const minutes = match[3] ? Number(match[3]) : 0;
     if (hours > 23 || minutes > 59) throw new Error("Invalid timezone offset.");
     const offset = hours * 60 + minutes;
     return match[1] === "+" ? offset : -offset;
@@ -73,52 +94,119 @@ function toEpoch(value: WallTime, zone: string): number {
     return candidates[0]!;
 }
 
-export function slackTime(input: string): { timestamp: number; text: string } {
-    const args = input.trim().split(/\s+/);
-    if (args.length !== 3 && args.length !== 4) {
-        throw new Error("Use `/slacktime YYYY-MM-DD HH:MM TIMEZONE`.");
+function parseDate(dateStr: string): { year: number; month: number; day: number } {
+    const dateMatch = datePattern.exec(dateStr);
+    if (!dateMatch) {
+        throw new Error("Use a date like `2026-12-29`.");
     }
-
-    const dateMatch = datePattern.exec(args[0]!);
-    const timeMatch = timePattern.exec(args[1]!);
-    if (!dateMatch || !timeMatch) {
-        throw new Error("Use a date like `2026-12-29` and a time like `13:00` or `1:00 PM`.");
-    }
-
     const year = Number(dateMatch[1]);
     const month = Number(dateMatch[2]);
     const day = Number(dateMatch[3]);
-    const hourInput = Number(timeMatch[1]);
-    const minute = Number(timeMatch[2]);
-    const meridiem = args.length === 4 ? args[2]!.toUpperCase() : undefined;
-    const zone = args[args.length - 1]!;
-
-    if (year < 1 || month < 1 || month > 12 || day < 1 || hourInput > 23 ||
-        (meridiem ? !["AM", "PM"].includes(meridiem) || hourInput < 1 || hourInput > 12 : hourInput > 23)) {
+    if (year < 1 || month < 1 || month > 12 || day < 1) {
         throw new Error("The date or time is out of range.");
     }
-
     const date = new Date(wallTimeEpoch({ year, month, day, hour: 0, minute: 0 }));
     if (date.getUTCFullYear() !== year || date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) {
         throw new Error("That calendar date does not exist.");
     }
+    return { year, month, day };
+}
 
-    const hour = meridiem
-        ? hourInput % 12 + (meridiem === "PM" ? 12 : 0)
-        : hourInput;
-    const value = { year, month, day, hour, minute };
+function parseClock(raw: string): Clock {
+    const match = clockPattern.exec(raw.trim());
+    if (!match) throw new Error("Use a time like `13:00` or `1:00 PM`.");
+    const hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const meridiem = match[3]?.toUpperCase();
+    if (meridiem) {
+        if (hour < 1 || hour > 12) throw new Error("The date or time is out of range.");
+        return { hour, minute, meridiem };
+    }
+    if (hour > 23) throw new Error("The date or time is out of range.");
+    return { hour, minute };
+}
+
+function clockTo24(hour: number, meridiem?: string): number {
+    return meridiem ? hour % 12 + (meridiem === "PM" ? 12 : 0) : hour;
+}
+
+function formatDateTag(epochSeconds: number, date: { year: number; month: number; day: number },
+    clock: Clock, zone: string): string {
+    const monthName = new Intl.DateTimeFormat("en-US", {
+        month: "long",
+        timeZone: "UTC",
+    }).format(new Date(wallTimeEpoch({ ...date, hour: 0, minute: 0 })));
+    const hour24 = clockTo24(clock.hour, clock.meridiem);
+    const time = `${hour24 % 12 || 12}:${String(clock.minute).padStart(2, "0")} ${hour24 < 12 ? "AM" : "PM"}`;
+    const fallback = `${monthName} ${date.day}, ${date.year} at ${time} ${zone}`;
+    return `<!date^${epochSeconds}^{date_short_pretty} at {time}|${fallback}>`;
+}
+
+export function slackTime(input: string): { timestamp: number; text: string } {
+    const tokens = input.trim().split(/\s+/);
+    if (tokens.length < 3) {
+        throw new Error("Use `/slacktime YYYY-MM-DD HH:MM TIMEZONE` or `/slacktime YYYY-MM-DD START - END TIMEZONE`.");
+    }
+
+    const zone = tokens[tokens.length - 1]!;
+    const rest = tokens.slice(0, -1).join(" ");
+    const dateSplit = /^(\S+)\s+(.+)$/.exec(rest);
+    if (!dateSplit) {
+        throw new Error("Use `/slacktime YYYY-MM-DD HH:MM TIMEZONE`.");
+    }
 
     try {
-        const timestamp = Math.floor(toEpoch(value, zone) / 1000);
-        const monthName = new Intl.DateTimeFormat("en-US", {
-            month: "long",
-            timeZone: "UTC",
-        }).format(new Date(wallTimeEpoch(value)));
-        const time = `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
-        const fallback = `${monthName} ${day}, ${year} at ${time} ${zone}`;
+        const date = parseDate(dateSplit[1]!);
+        const timeParts = dateSplit[2]!.split(/\s*(?:[-–—])\s*|\s+to\s+/i);
+        if (timeParts.length > 2) {
+            throw new Error("Use a single time or a start and end time range.");
+        }
+
+        const startClock = parseClock(timeParts[0]!);
+        const startEpoch = Math.floor(toEpoch({
+            ...date,
+            hour: clockTo24(startClock.hour, startClock.meridiem),
+            minute: startClock.minute,
+        }, zone) / 1000);
+
+        if (timeParts.length === 1) {
+            return {
+                timestamp: startEpoch,
+                text: `${formatDateTag(startEpoch, date, startClock, zone)} ${LOCAL_NOTE}`,
+            };
+        }
+
+        const endClock = parseClock(timeParts[1]!);
+        let endHour24 = clockTo24(endClock.hour, endClock.meridiem);
+        let endEpoch: number;
+        if (!endClock.meridiem && startClock.meridiem) {
+            // e.g. "2:00 PM - 4:30" -> try PM first, or the opposite meridiem if needed
+            const otherMeridiem = startClock.meridiem === "AM" ? "PM" : "AM";
+            const candidates = [startClock.meridiem, otherMeridiem]
+                .map(meridiem => {
+                    const hour = clockTo24(endClock.hour, meridiem);
+                    return { hour, epoch: Math.floor(toEpoch({ ...date, hour, minute: endClock.minute }, zone) / 1000) };
+                })
+                .filter(candidate => candidate.epoch > startEpoch)
+                .sort((a, b) => a.epoch - b.epoch);
+            if (candidates.length === 0) {
+                throw new Error("End time must be after the start time.");
+            }
+            endHour24 = candidates[0]!.hour;
+            endEpoch = candidates[0]!.epoch;
+        } else {
+            endEpoch = Math.floor(toEpoch({ ...date, hour: endHour24, minute: endClock.minute }, zone) / 1000);
+        }
+
+        if (endEpoch <= startEpoch) {
+            throw new Error("End time must be after the start time.");
+        }
+
+        const startTag = formatDateTag(startEpoch, date, startClock, zone);
+        const endTag = formatDateTag(endEpoch, date, { hour: endHour24, minute: endClock.minute }, zone);
         return {
-            timestamp,
-            text: `<!date^${timestamp}^{date_short_pretty} at {time}|${fallback}>`,
+            timestamp: startEpoch,
+            text: `${startTag} - ${endTag} ${LOCAL_NOTE}`,
         };
     } catch (error) {
         if (error instanceof RangeError) throw new Error("That timezone is not recognized.");
